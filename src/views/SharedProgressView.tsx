@@ -435,6 +435,35 @@ export const SharedProgressView: React.FC<SharedProgressViewProps> = ({
         }
       }
 
+      if (!isSupabaseConfigured || !supabase) {
+        try {
+          const rawShare = localStorage.getItem('vtrack_local_share_link_v1');
+          const parsedShare: ShareLink | null = rawShare ? JSON.parse(rawShare) : null;
+          if (parsedShare && parsedShare.is_active && parsedShare.token === token) {
+            const rawContract = localStorage.getItem('vtrack_local_contract_v1');
+            const rawVideos = localStorage.getItem('vtrack_local_videos_v1');
+            const rawPayments = localStorage.getItem('vtrack_local_payments_v1');
+
+            if (isMounted) {
+              setReportContract(rawContract ? JSON.parse(rawContract) : DEFAULT_CONTRACT);
+              setReportVideos(rawVideos ? JSON.parse(rawVideos) : []);
+              setReportPayments(rawPayments ? JSON.parse(rawPayments) : []);
+              setIsValidToken(true);
+              setLastRefreshed(
+                new Date().toLocaleString('en-US', {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })
+              );
+              setIsLoading(false);
+            }
+            return;
+          }
+        } catch (err) {
+          console.error('Error loading local share report:', err);
+        }
+      }
+
       if (isMounted) {
         setIsValidToken(false);
         setIsLoading(false);

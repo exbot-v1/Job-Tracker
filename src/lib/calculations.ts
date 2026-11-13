@@ -864,6 +864,8 @@ export interface CurrentEditingPeriodDetails {
   progressPercentage: number;
   startDate: string | null;
   startDateFormatted: string;
+  completedAtDate?: string | null;
+  completedAtDateFormatted?: string;
   totalVideosCount: number;
   totalOriginalRuntimeSeconds: number;
   totalExtraCarryoverSeconds: number;
@@ -873,20 +875,11 @@ export interface CurrentEditingPeriodDetails {
   }>;
 }
 
-/**
- * Get rich details of the current 90-minute editing period,
- * including exact start date (from first video contribution) and explicit carryover breakdown.
- */
-export function getCurrentEditingPeriodDetails(
-  videos: Video[],
-  contract: Contract,
-  payments: PaymentRecord[] = []
+function buildPeriodDetailsFromCycle(
+  targetCycle: EditingCycle | undefined,
+  milestoneMinutes: number
 ): CurrentEditingPeriodDetails {
-  const summary = calculateEditingCycles(videos, contract, payments);
-  const milestoneMinutes = contract.milestone_minutes || contract.milestone_runtime_minutes || 90;
   const milestoneSeconds = milestoneMinutes * 60;
-
-  const targetCycle = summary.currentInProgressCycle || summary.latestCompletedCycle || summary.cycles[0];
   const cycleNumber = targetCycle ? targetCycle.cycleNumber : 1;
   const rawContributions = targetCycle ? targetCycle.contributions : [];
 
@@ -956,10 +949,47 @@ export function getCurrentEditingPeriodDetails(
     progressPercentage: targetCycle ? targetCycle.progressPercentage : 0,
     startDate,
     startDateFormatted,
+    completedAtDate: targetCycle?.completedAtDate ?? null,
+    completedAtDateFormatted: targetCycle?.completedAtDateFormatted,
     totalVideosCount: enrichedContributions.length,
     totalOriginalRuntimeSeconds,
     totalExtraCarryoverSeconds: carryoverToNextCycleSeconds,
     contributions: enrichedContributions,
   };
+}
+
+/**
+ * Get rich details of the current 90-minute editing period,
+ * including exact start date (from first video contribution) and explicit carryover breakdown.
+ */
+export function getCurrentEditingPeriodDetails(
+  videos: Video[],
+  contract: Contract,
+  payments: PaymentRecord[] = []
+): CurrentEditingPeriodDetails {
+  const summary = calculateEditingCycles(videos, contract, payments);
+  const milestoneMinutes = contract.milestone_minutes || contract.milestone_runtime_minutes || 90;
+  const targetCycle = summary.currentInProgressCycle || summary.latestCompletedCycle || summary.cycles[0];
+
+  return buildPeriodDetailsFromCycle(targetCycle, milestoneMinutes);
+}
+
+/**
+ * Get rich details for a specific milestone/cycle number (e.g. a completed milestone).
+ */
+export function getEditingPeriodDetailsByCycle(
+  videos: Video[],
+  contract: Contract,
+  payments: PaymentRecord[] = [],
+  cycleNumber: number
+): CurrentEditingPeriodDetails {
+  const summary = calculateEditingCycles(videos, contract, payments);
+  const milestoneMinutes = contract.milestone_minutes || contract.milestone_runtime_minutes || 90;
+  const targetCycle =
+    summary.cycles.find((c) => c.cycleNumber === cycleNumber) ||
+    summary.latestCompletedCycle ||
+    summary.cycles[0];
+
+  return buildPeriodDetailsFromCycle(targetCycle, milestoneMinutes);
 }
 

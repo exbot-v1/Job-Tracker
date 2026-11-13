@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Sparkles,
   Info,
+  FileDown,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -17,6 +18,7 @@ import {
   formatSecondsHuman,
 } from '../lib/calculations';
 import { PaymentModal } from '../components/PaymentModal';
+import { ExportPdfModal } from '../components/ExportPdfModal';
 
 export const MilestonesView: React.FC = () => {
   const {
@@ -26,6 +28,7 @@ export const MilestonesView: React.FC = () => {
   } = useApp();
 
   const [selectedMilestoneForPayment, setSelectedMilestoneForPayment] = useState<MilestoneInfo | null>(null);
+  const [selectedMilestoneForExport, setSelectedMilestoneForExport] = useState<number | null>(null);
 
   return (
     <div id="milestones-view" className="space-y-6 animate-in fade-in duration-200">
@@ -125,22 +128,34 @@ export const MilestonesView: React.FC = () => {
                 </div>
 
                 {/* Right side Payment action & badge */}
-                <div className="flex items-center gap-2 self-start sm:self-auto">
+                <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
                   {isCompleted && (
-                    <button
-                      id={`milestone-payment-btn-${m.milestoneNumber}`}
-                      onClick={() => setSelectedMilestoneForPayment(m)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                        m.paymentRecord?.payment_status === 'paid'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30'
-                      }`}
-                    >
-                      <Banknote className="w-3.5 h-3.5" />
-                      <span>
-                        {m.paymentRecord?.payment_status === 'paid' ? 'Paid' : 'Payment Pending'}
-                      </span>
-                    </button>
+                    <>
+                      <button
+                        id={`milestone-export-pdf-btn-${m.milestoneNumber}`}
+                        onClick={() => setSelectedMilestoneForExport(m.milestoneNumber)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                        title={`Export completion status PDF for Milestone #${m.milestoneNumber}`}
+                      >
+                        <FileDown className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Export Status PDF</span>
+                      </button>
+
+                      <button
+                        id={`milestone-payment-btn-${m.milestoneNumber}`}
+                        onClick={() => setSelectedMilestoneForPayment(m)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                          m.paymentRecord?.payment_status === 'paid'
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30'
+                        }`}
+                      >
+                        <Banknote className="w-3.5 h-3.5" />
+                        <span>
+                          {m.paymentRecord?.payment_status === 'paid' ? 'Paid' : 'Payment Pending'}
+                        </span>
+                      </button>
+                    </>
                   )}
 
                   <div className="text-right">
@@ -221,6 +236,13 @@ export const MilestonesView: React.FC = () => {
         milestone={selectedMilestoneForPayment}
         isOpen={Boolean(selectedMilestoneForPayment)}
         onClose={() => setSelectedMilestoneForPayment(null)}
+      />
+
+      {/* Completed Milestone Status PDF Export Modal */}
+      <ExportPdfModal
+        isOpen={selectedMilestoneForExport !== null}
+        milestoneNumber={selectedMilestoneForExport ?? undefined}
+        onClose={() => setSelectedMilestoneForExport(null)}
       />
     </div>
   );

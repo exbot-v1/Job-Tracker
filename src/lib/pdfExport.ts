@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import { Contract, Video, PaymentRecord } from '../types';
 import {
   getCurrentEditingPeriodDetails,
+  getEditingPeriodDetailsByCycle,
   formatSecondsDigital,
 } from './calculations';
 import {
@@ -17,6 +18,7 @@ export interface PDFExportOptions {
   payments?: PaymentRecord[];
   clientOrEmployerName?: string;
   reportTitle?: string;
+  cycleNumber?: number;
 }
 
 /**
@@ -120,6 +122,7 @@ export async function generateEditingStatusPDF(options: PDFExportOptions): Promi
     payments = [],
     clientOrEmployerName = 'Client / Employer',
     reportTitle = 'VIDEO EDITING PROGRESS REPORT',
+    cycleNumber,
   } = options;
 
   await ensureFontsLoaded();
@@ -144,8 +147,11 @@ export async function generateEditingStatusPDF(options: PDFExportOptions): Promi
   const textMuted: [number, number, number] = [100, 116, 139]; // #64748B
   const textSubtle: [number, number, number] = [148, 163, 184]; // #94A3B8
 
-  // Calculate current period & progress
-  const period = getCurrentEditingPeriodDetails(videos, contract, payments);
+  // Calculate target period & progress (specific milestone if cycleNumber is provided, otherwise current ongoing period)
+  const period =
+    cycleNumber !== undefined
+      ? getEditingPeriodDetailsByCycle(videos, contract, payments, cycleNumber)
+      : getCurrentEditingPeriodDetails(videos, contract, payments);
 
   // Pre-load video thumbnails and YouTube titles if any
   const thumbnailMap: Record<string, string | null> = {};
@@ -226,11 +232,20 @@ export async function generateEditingStatusPDF(options: PDFExportOptions): Promi
 
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(primaryEmerald[0], primaryEmerald[1], primaryEmerald[2]);
-  doc.text(`90-MINUTE EDITING PERIOD`, pageWidth - margin - 6, y + 16.5, { align: 'right' });
+  doc.text(
+    `${period.targetMinutes}-MINUTE EDITING PERIOD`,
+    pageWidth - margin - 6,
+    y + 16.5,
+    { align: 'right' }
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(203, 213, 225);
-  doc.text(`Editing Period Started: ${period.startDateFormatted}`, pageWidth - margin - 6, y + 22.5, { align: 'right' });
+  const periodDateSummary =
+    cycleNumber !== undefined && period.completedAtDateFormatted && period.status === 'completed'
+      ? `Period: ${period.startDateFormatted} – ${period.completedAtDateFormatted}`
+      : `Editing Period Started: ${period.startDateFormatted}`;
+  doc.text(periodDateSummary, pageWidth - margin - 6, y + 22.5, { align: 'right' });
 
   y += headerHeight + 6;
 
@@ -281,7 +296,7 @@ export async function generateEditingStatusPDF(options: PDFExportOptions): Promi
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
   doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  doc.text(`of 90:00 target`, margin + 6, metricY + 11);
+  doc.text(`of ${formatSecondsDigital(period.targetSeconds)} target`, margin + 6, metricY + 11);
 
   // Metric 2: Remaining Runtime
   doc.setFont('helvetica', 'normal');
@@ -295,7 +310,7 @@ export async function generateEditingStatusPDF(options: PDFExportOptions): Promi
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
   doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  doc.text(`to complete 90:00 block`, margin + 6 + metricColWidth, metricY + 11);
+  doc.text(`to complete ${formatSecondsDigital(period.targetSeconds)} block`, margin + 6 + metricColWidth, metricY + 11);
 
   // Metric 3: Carryover to Next Cycle
   doc.setFont('helvetica', 'normal');
@@ -546,6 +561,10 @@ export async function generateEditingStatusPDF(options: PDFExportOptions): Promi
   // Save / Download PDF
   const cleanDate = new Date().toISOString().split('T')[0];
   const sanitizedContractName = contract.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `Video_Editing_Progress_Report_${sanitizedContractName}_${cleanDate}.pdf`;
+  const filenamePrefix =
+    cycleNumber !== undefined
+      ? `Video_Editing_Milestone_${cycleNumber}_Completion_Report`
+      : 'Video_Editing_Progress_Report';
+  const filename = `${filenamePrefix}_${sanitizedContractName}_${cleanDate}.pdf`;
   doc.save(filename);
 }

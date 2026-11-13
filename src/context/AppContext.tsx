@@ -22,7 +22,7 @@ import {
   calculateMonthlyPace,
   formatSecondsDigital,
 } from '../lib/calculations';
-import { DEFAULT_CONTRACT } from '../lib/sampleData';
+import { DEFAULT_CONTRACT, INITIAL_SAMPLE_VIDEOS, INITIAL_SAMPLE_PAYMENTS } from '../lib/sampleData';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 export type NavTab = 'dashboard' | 'videos' | 'milestones' | 'payments' | 'analytics' | 'public-view' | 'settings';
@@ -67,6 +67,8 @@ interface AppContextType {
 
   // Contract & Settings
   updateContract: (updates: Partial<Contract>) => Promise<boolean>;
+  resetToSampleData: () => Promise<void>;
+  clearAllVideos: () => Promise<void>;
   exportDataJson: () => string;
   importDataJson: (jsonStr: string) => Promise<boolean>;
 
@@ -95,7 +97,40 @@ const AppContext = createContext<AppContextType | null>(null);
 
 const STORAGE_KEYS = {
   THEME: 'vtrack_theme_v1',
+  LOCAL_CONTRACT: 'vtrack_local_contract_v1',
+  LOCAL_VIDEOS: 'vtrack_local_videos_v1',
+  LOCAL_PAYMENTS: 'vtrack_local_payments_v1',
+  LOCAL_SHARE_LINK: 'vtrack_local_share_link_v1',
+  LOCAL_USER: 'vtrack_local_user_v1',
+  LOCAL_LOGGED_OUT: 'vtrack_local_logged_out_v1',
 };
+
+const DEFAULT_LOCAL_USER: Profile = {
+  id: 'user-default-editor',
+  user_id: 'user-default-editor',
+  name: 'Video Editor',
+  email: 'editor@local.workspace',
+  created_at: new Date('2026-06-01T00:00:00Z').toISOString(),
+  updated_at: new Date().toISOString(),
+};
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw) as T;
+  } catch {
+    // ignore parse error
+  }
+  return fallback;
+}
+
+function writeLocalJson<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota error
+  }
+}
 
 // Cryptographic token generator
 function generateSecureToken(): string {
@@ -376,9 +411,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Supabase Auth State Listener
+  // Supabase Auth State Listener (with Local Offline Mode fallback)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
+      const isLoggedOut = localStorage.getItem(STORAGE_KEYS.LOCAL_LOGGED_OUT) === 'true';
+      if (!isLoggedOut) {
+        const localUser = readLocalJson<Profile>(STORAGE_KEYS.LOCAL_USER, DEFAULT_LOCAL_USER);
+        const localContract = readLocalJson<Contract>(STORAGE_KEYS.LOCAL_CONTRACT, DEFAULT_CONTRACT);
+        const localVideos = readLocalJson<Video[]>(STORAGE_KEYS.LOCAL_VIDEOS, INITIAL_SAMPLE_VIDEOS);
+        const localPayments = readLocalJson<PaymentRecord[]>(STORAGE_KEYS.LOCAL_PAYMENTS, INITIAL_SAMPLE_PAYMENTS);
+        const localShare = readLocalJson<ShareLink | null>(STORAGE_KEYS.LOCAL_SHARE_LINK, null);
+
+        writeLocalJson(STORAGE_KEYS.LOCAL_CONTRACT, localContract);
+        writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, localVideos);
+        writeLocalJson(STORAGE_KEYS.LOCAL_PAYMENTS, localPayments);
+
+        setUser(localUser);
+        setContract(localContract);
+        setVideos(localVideos);
+        setPayments(localPayments);
+        setShareLink(localShare);
+      }
       setIsLoadingAuth(false);
       return;
     }
@@ -564,7 +617,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      return false;
+      const newVideo: Video = {
+        id: `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: user.id,
+        contract_id: contract.id,
+        title: data.title.trim(),
+        duration_seconds: data.duration_seconds,
+        completion_date: completionDate,
+        completed_at: completionDate,
+        youtube_url: data.youtube_url?.trim() || null,
+        notes: data.notes?.trim() || null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+
+      const updatedList = [newVideo, ...videos];
+      setVideos(updatedList);
+      writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, updatedList);
+
+      const nextProgress = calculateContractProgress(updatedList, contract);
+      if (!prevIsCompleted && nextProgress.isContractCompleted) {
+        triggerMilestoneCelebration('Contract Completed!');
+        addToast({
+          type: 'success',
+          title: `🎉 CONTRACT COMPLETED! ৳${contract.total_contract_value.toLocaleString()} Earned`,
+          message: `Congratulations! You have completed all ${contract.total_required_minutes} required minutes of edited runtime!`,
+          duration: 7000,
+        });
+      } else if (nextProgress.completedMilestonesCount > prevCompletedMilestones) {
+        const newlyEarnedMilestones = nextProgress.completedMilestonesCount - prevCompletedMilestones;
+        triggerMilestoneCelebration('Milestone Earned!');
+        addToast({
+          type: 'success',
+          title: `🎉 ৳${(newlyEarnedMilestones * contract.milestone_payment).toLocaleString()} Earned!`,
+          message: `Reached Milestone #${nextProgress.completedMilestonesCount} (${nextProgress.completedMilestonesCount * contract.milestone_minutes} minutes). Extra minutes carried forward!`,
+          duration: 6000,
+        });
+      } else {
+        addToast({
+          type: 'success',
+          title: 'Video Recorded',
+          message: `"${newVideo.title}" (${formatSecondsDigital(newVideo.duration_seconds)}) saved locally.`,
+        });
+      }
+
+      return true;
     },
     [user, contract, videos, progress, addToast, triggerMilestoneCelebration]
   );
@@ -611,7 +708,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return false;
         }
       }
-      return false;
+      setVideos((prev) => {
+        const updated = prev.map((v) =>
+          v.id === id ? { ...v, ...updates, updated_at: new Date().toISOString() } : v
+        );
+        writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, updated);
+        return updated;
+      });
+      addToast({
+        type: 'info',
+        title: 'Video Updated',
+        message: 'Changes saved locally and progress updated.',
+      });
+      return true;
     },
     [user, addToast]
   );
@@ -649,7 +758,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return false;
         }
       }
-      return false;
+      setVideos((prev) => {
+        const updated = prev.filter((v) => v.id !== id);
+        writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, updated);
+        return updated;
+      });
+      addToast({
+        type: 'warning',
+        title: 'Video Deleted',
+        message: target ? `"${target.title}" was removed.` : 'Video entry removed.',
+      });
+      return true;
     },
     [user, videos, addToast]
   );
@@ -731,7 +850,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return false;
         }
       }
-      return false;
+      setPayments((prev) => {
+        const existingIdx = prev.findIndex((p) => p.milestone_number === milestoneNumber);
+        const nowIso = new Date().toISOString();
+        const mappedRecord: PaymentRecord = {
+          id: existingIdx >= 0 ? prev[existingIdx].id : `pay-${Date.now()}`,
+          user_id: user.id,
+          contract_id: contract.id,
+          milestone_number: milestoneNumber,
+          milestone_minutes: thresholdMinutes,
+          earned_amount: paymentAmount,
+          payment_status: isPaid ? 'paid' : 'pending',
+          earned: data.earned ?? true,
+          earned_at: data.earned_at || nowIso,
+          paid: isPaid,
+          paid_at: isPaid ? (data.paid_at || nowIso) : null,
+          payment_date: data.payment_date || nowIso.split('T')[0],
+          actual_amount_received: data.actual_amount_received ?? paymentAmount,
+          notes: data.notes || null,
+          created_at: existingIdx >= 0 ? prev[existingIdx].created_at : nowIso,
+          updated_at: nowIso,
+        };
+        const updated = existingIdx >= 0
+          ? prev.map((p, i) => (i === existingIdx ? mappedRecord : p))
+          : [...prev, mappedRecord];
+        writeLocalJson(STORAGE_KEYS.LOCAL_PAYMENTS, updated);
+        return updated;
+      });
+      addToast({
+        type: 'success',
+        title: 'Payment Recorded',
+        message: `Milestone #${milestoneNumber} marked as ${isPaid ? 'Paid' : 'Pending'}.`,
+      });
+      return true;
     },
     [user, contract, addToast]
   );
@@ -788,10 +939,94 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return false;
         }
       }
-      return false;
+      setContract((prev) => {
+        const updated = {
+          ...prev,
+          ...updates,
+          updated_at: new Date().toISOString(),
+        };
+        writeLocalJson(STORAGE_KEYS.LOCAL_CONTRACT, updated);
+        return updated;
+      });
+      addToast({
+        type: 'success',
+        title: 'Contract Terms Saved',
+        message: 'Contract settings saved locally.',
+      });
+      return true;
     },
     [user, contract, addToast]
   );
+
+  // Action: Reset to Sample Data
+  const resetToSampleData = useCallback(async () => {
+    if (!user?.id) return;
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await supabase.from('videos').delete().eq('user_id', user.id);
+        await supabase.from('payments').delete().eq('user_id', user.id);
+        const sampleRows = INITIAL_SAMPLE_VIDEOS.map((v) => ({
+          user_id: user.id,
+          contract_id: contract.id,
+          title: v.title,
+          duration_seconds: v.duration_seconds,
+          completed_at: v.completion_date,
+          youtube_url: v.youtube_url || null,
+          notes: v.notes || null,
+        }));
+        await supabase.from('videos').insert(sampleRows);
+        await loadUserData(user.id);
+      } catch (err: any) {
+        addToast({
+          type: 'error',
+          title: 'Reset Failed',
+          message: err.message || 'Could not reset sample data.',
+        });
+        return;
+      }
+    } else {
+      const nextContract = { ...DEFAULT_CONTRACT, user_id: user.id };
+      const nextVideos = INITIAL_SAMPLE_VIDEOS.map((v) => ({ ...v, user_id: user.id, contract_id: nextContract.id }));
+      const nextPayments = INITIAL_SAMPLE_PAYMENTS.map((p) => ({ ...p, user_id: user.id, contract_id: nextContract.id }));
+      setContract(nextContract);
+      setVideos(nextVideos);
+      setPayments(nextPayments);
+      writeLocalJson(STORAGE_KEYS.LOCAL_CONTRACT, nextContract);
+      writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, nextVideos);
+      writeLocalJson(STORAGE_KEYS.LOCAL_PAYMENTS, nextPayments);
+    }
+    addToast({
+      type: 'info',
+      title: 'Sample Data Restored',
+      message: 'Contract, videos, and payments reset to sample records.',
+    });
+  }, [user, contract.id, loadUserData, addToast]);
+
+  // Action: Clear All Videos
+  const clearAllVideos = useCallback(async () => {
+    if (!user?.id) return;
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const { error } = await supabase.from('videos').delete().eq('user_id', user.id);
+        if (error) throw error;
+      } catch (err: any) {
+        addToast({
+          type: 'error',
+          title: 'Clear Failed',
+          message: err.message || 'Could not clear videos.',
+        });
+        return;
+      }
+    } else {
+      writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, []);
+    }
+    setVideos([]);
+    addToast({
+      type: 'warning',
+      title: 'All Videos Cleared',
+      message: 'Your video library has been emptied.',
+    });
+  }, [user, addToast]);
 
   // Action: Create Share Link
   const createShareLink = useCallback(async (): Promise<ShareLink | null> => {
@@ -861,7 +1096,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     }
-    return null;
+    const newLink: ShareLink = {
+      id: `share-${Date.now()}`,
+      user_id: user.id,
+      contract_id: contract.id,
+      token: generateSecureToken(),
+      is_active: true,
+      created_at: new Date().toISOString(),
+      revoked_at: null,
+      last_accessed_at: null,
+    };
+    setShareLink(newLink);
+    writeLocalJson(STORAGE_KEYS.LOCAL_SHARE_LINK, newLink);
+    addToast({
+      type: 'success',
+      title: 'Share Link Created',
+      message: 'Read-only employer progress link is active locally and ready to copy.',
+    });
+    return newLink;
   }, [user, contract, addToast]);
 
   // Action: Revoke Share Link
@@ -906,7 +1158,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     }
-    return false;
+    const revoked: ShareLink = {
+      ...shareLink,
+      is_active: false,
+      revoked_at: new Date().toISOString(),
+    };
+    setShareLink(revoked);
+    writeLocalJson(STORAGE_KEYS.LOCAL_SHARE_LINK, revoked);
+    addToast({
+      type: 'warning',
+      title: 'Share Link Revoked',
+      message: 'Previous share link is now disabled.',
+    });
+    return true;
   }, [shareLink, user, addToast]);
 
   // Action: Regenerate Share Link
@@ -961,7 +1225,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           return true;
         }
-        return false;
+        const importedVideos: Video[] = parsed.videos.map((v: any, idx: number) => ({
+          id: v.id || `vid-import-${Date.now()}-${idx}`,
+          user_id: user.id,
+          contract_id: contract.id,
+          title: v.title || 'Untitled Video',
+          duration_seconds: Number(v.duration_seconds) || 0,
+          completion_date: v.completion_date || v.completed_at || new Date().toISOString().split('T')[0],
+          completed_at: v.completed_at || v.completion_date,
+          youtube_url: v.youtube_url || null,
+          notes: v.notes || null,
+          created_at: v.created_at || new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }));
+        const merged = [...importedVideos, ...videos];
+        setVideos(merged);
+        writeLocalJson(STORAGE_KEYS.LOCAL_VIDEOS, merged);
+        addToast({
+          type: 'success',
+          title: 'Data Imported',
+          message: `Successfully imported ${importedVideos.length} videos locally.`,
+        });
+        return true;
       } catch (err: any) {
         addToast({
           type: 'error',
@@ -978,10 +1263,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginWithSupabase = useCallback(
     async (email: string, pass: string): Promise<{ error?: string }> => {
       if (!isSupabaseConfigured || !supabase) {
-        return {
-          error:
-            'Authentication is currently unavailable. Please check the application\'s Supabase configuration.',
+        const localUser: Profile = {
+          ...readLocalJson<Profile>(STORAGE_KEYS.LOCAL_USER, DEFAULT_LOCAL_USER),
+          email: email.trim() || DEFAULT_LOCAL_USER.email,
+          updated_at: new Date().toISOString(),
         };
+        localStorage.removeItem(STORAGE_KEYS.LOCAL_LOGGED_OUT);
+        writeLocalJson(STORAGE_KEYS.LOCAL_USER, localUser);
+        setUser(localUser);
+        setContract(readLocalJson<Contract>(STORAGE_KEYS.LOCAL_CONTRACT, DEFAULT_CONTRACT));
+        setVideos(readLocalJson<Video[]>(STORAGE_KEYS.LOCAL_VIDEOS, INITIAL_SAMPLE_VIDEOS));
+        setPayments(readLocalJson<PaymentRecord[]>(STORAGE_KEYS.LOCAL_PAYMENTS, INITIAL_SAMPLE_PAYMENTS));
+        setShareLink(readLocalJson<ShareLink | null>(STORAGE_KEYS.LOCAL_SHARE_LINK, null));
+        addToast({
+          type: 'success',
+          title: 'Local Mode Active',
+          message: `Signed in locally as ${localUser.name}.`,
+        });
+        return {};
       }
 
       setIsLoadingAuth(true);
@@ -1026,10 +1325,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signupWithSupabase = useCallback(
     async (email: string, pass: string, name: string): Promise<{ error?: string; message?: string }> => {
       if (!isSupabaseConfigured || !supabase) {
-        return {
-          error:
-            'Authentication is currently unavailable. Please check the application\'s Supabase configuration.',
+        const localUser: Profile = {
+          id: 'user-default-editor',
+          user_id: 'user-default-editor',
+          name: name.trim() || email.split('@')[0] || 'Video Editor',
+          email: email.trim() || DEFAULT_LOCAL_USER.email,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
         };
+        localStorage.removeItem(STORAGE_KEYS.LOCAL_LOGGED_OUT);
+        writeLocalJson(STORAGE_KEYS.LOCAL_USER, localUser);
+        setUser(localUser);
+        setContract(readLocalJson<Contract>(STORAGE_KEYS.LOCAL_CONTRACT, DEFAULT_CONTRACT));
+        setVideos(readLocalJson<Video[]>(STORAGE_KEYS.LOCAL_VIDEOS, INITIAL_SAMPLE_VIDEOS));
+        setPayments(readLocalJson<PaymentRecord[]>(STORAGE_KEYS.LOCAL_PAYMENTS, INITIAL_SAMPLE_PAYMENTS));
+        setShareLink(readLocalJson<ShareLink | null>(STORAGE_KEYS.LOCAL_SHARE_LINK, null));
+        addToast({
+          type: 'success',
+          title: 'Local Workspace Created',
+          message: `Welcome to your contract tracker, ${localUser.name}!`,
+        });
+        return {};
       }
 
       setIsLoadingAuth(true);
@@ -1088,10 +1404,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginWithGoogle = useCallback(async (): Promise<{ error?: string }> => {
     if (!isSupabaseConfigured || !supabase) {
-      return {
-        error:
-          'Authentication is currently unavailable. Please check the application\'s Supabase configuration.',
-      };
+      const localUser = readLocalJson<Profile>(STORAGE_KEYS.LOCAL_USER, DEFAULT_LOCAL_USER);
+      localStorage.removeItem(STORAGE_KEYS.LOCAL_LOGGED_OUT);
+      writeLocalJson(STORAGE_KEYS.LOCAL_USER, localUser);
+      setUser(localUser);
+      setContract(readLocalJson<Contract>(STORAGE_KEYS.LOCAL_CONTRACT, DEFAULT_CONTRACT));
+      setVideos(readLocalJson<Video[]>(STORAGE_KEYS.LOCAL_VIDEOS, INITIAL_SAMPLE_VIDEOS));
+      setPayments(readLocalJson<PaymentRecord[]>(STORAGE_KEYS.LOCAL_PAYMENTS, INITIAL_SAMPLE_PAYMENTS));
+      setShareLink(readLocalJson<ShareLink | null>(STORAGE_KEYS.LOCAL_SHARE_LINK, null));
+      return {};
     }
 
     try {
@@ -1118,6 +1439,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch {
         // ignore
       }
+    } else {
+      localStorage.setItem(STORAGE_KEYS.LOCAL_LOGGED_OUT, 'true');
     }
     setUser(null);
     setVideos([]);
@@ -1162,6 +1485,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteVideo,
       updatePayment,
       updateContract,
+      resetToSampleData,
+      clearAllVideos,
       exportDataJson,
       importDataJson,
       // Share Progress
@@ -1206,6 +1531,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteVideo,
       updatePayment,
       updateContract,
+      resetToSampleData,
+      clearAllVideos,
       exportDataJson,
       importDataJson,
       shareLink,

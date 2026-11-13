@@ -44,13 +44,6 @@ export const AuthView: React.FC = () => {
     setErrorMsg('');
     setSuccessNotice('');
 
-    if (!isSupabaseConfigured) {
-      setErrorMsg(
-        'Authentication is currently unavailable. Please check the application\'s Supabase configuration (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY).'
-      );
-      return;
-    }
-
     setIsGoogleLoading(true);
     try {
       const res = await loginWithGoogle();
@@ -71,7 +64,7 @@ export const AuthView: React.FC = () => {
     setSuccessNotice('');
 
     if (!isSupabaseConfigured) {
-      setErrorMsg('Authentication is currently unavailable. Please check the application\'s Supabase configuration (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY).');
+      await loginWithSupabase(email.trim() || 'editor@local.workspace', password || 'local-demo');
       return;
     }
 
@@ -128,16 +121,25 @@ export const AuthView: React.FC = () => {
           </p>
         </div>
 
-        {/* Supabase configuration notice if missing */}
+        {/* Local Mode notice if Supabase is not configured */}
         {!isSupabaseConfigured && (
-          <div className="p-3.5 mb-5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-amber-200">Supabase Configuration Required</p>
-              <p className="text-[11px] text-amber-300/80 mt-0.5 leading-relaxed">
-                Please configure <code className="font-mono bg-amber-950/40 px-1 rounded">VITE_SUPABASE_URL</code> and <code className="font-mono bg-amber-950/40 px-1 rounded">VITE_SUPABASE_ANON_KEY</code> to enable live authentication and database persistence.
-              </p>
+          <div className="p-3.5 mb-5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-200 text-xs flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-sky-200">Local Offline Mode Active</p>
+                <p className="text-[11px] text-sky-300/80 mt-0.5 leading-relaxed">
+                  Supabase env vars are not set. Data is stored locally in your browser so you can use all features immediately.
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => loginWithSupabase('editor@local.workspace', 'local')}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] shrink-0 transition-colors"
+            >
+              Enter App
+            </button>
           </div>
         )}
 

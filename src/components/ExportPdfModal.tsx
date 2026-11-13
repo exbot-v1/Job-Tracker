@@ -12,14 +12,18 @@ import {
   Film,
 } from 'lucide-react';
 import { generateEditingStatusPDF } from '../lib/pdfExport';
-import { getCurrentEditingPeriodDetails, formatMinutesDisplay } from '../lib/calculations';
+import {
+  getCurrentEditingPeriodDetails,
+  getEditingPeriodDetailsByCycle,
+} from '../lib/calculations';
 
 interface ExportPdfModalProps {
   isOpen: boolean;
   onClose: () => void;
+  milestoneNumber?: number;
 }
 
-export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose }) => {
+export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose, milestoneNumber }) => {
   const { contract, videos, payments, addToast } = useApp();
 
   const [clientName, setClientName] = useState('Client / Employer');
@@ -27,7 +31,10 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose 
 
   if (!isOpen) return null;
 
-  const period = getCurrentEditingPeriodDetails(videos, contract, payments);
+  const isMilestoneReport = milestoneNumber !== undefined;
+  const period = isMilestoneReport
+    ? getEditingPeriodDetailsByCycle(videos, contract, payments, milestoneNumber)
+    : getCurrentEditingPeriodDetails(videos, contract, payments);
 
   const handleExport = async () => {
     setIsGenerating(true);
@@ -37,13 +44,16 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose 
         videos,
         payments,
         clientOrEmployerName: clientName.trim() || 'Client / Employer',
-        reportTitle: 'VIDEO EDITING PROGRESS REPORT',
+        reportTitle: isMilestoneReport ? 'VIDEO EDITING COMPLETION REPORT' : 'VIDEO EDITING PROGRESS REPORT',
+        cycleNumber: milestoneNumber,
       });
 
       addToast({
         type: 'success',
         title: 'PDF Report Exported',
-        message: 'Your official editing time progress report has been downloaded.',
+        message: isMilestoneReport
+          ? `Milestone #${milestoneNumber} completion status report has been downloaded.`
+          : 'Your official editing time progress report has been downloaded.',
       });
       onClose();
     } catch (err: any) {
@@ -76,8 +86,16 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose 
               <FileDown className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-100">Export Editing Status PDF</h2>
-              <p className="text-xs text-[#94A3B8]">Official runtime progress report for employers</p>
+              <h2 className="text-base font-bold text-slate-100">
+                {isMilestoneReport
+                  ? `Export Milestone #${milestoneNumber} Completion PDF`
+                  : 'Export Editing Status PDF'}
+              </h2>
+              <p className="text-xs text-[#94A3B8]">
+                {isMilestoneReport
+                  ? `Official ${period.targetMinutes}-minute completion report for employers`
+                  : 'Official runtime progress report for employers'}
+              </p>
             </div>
           </div>
           <button
@@ -107,7 +125,9 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose 
             <div className="flex items-center justify-between text-xs pb-2 border-b border-[#262B36]">
               <span className="text-[#94A3B8]">Target Block:</span>
               <span className="font-bold text-slate-100 font-mono">
-                90-Minute Editing Period ({period.progressPercentage.toFixed(1)}%)
+                {isMilestoneReport
+                  ? `Milestone #${milestoneNumber} (${period.targetMinutes}m • ${period.progressPercentage.toFixed(1)}%)`
+                  : `${period.targetMinutes}-Minute Editing Period (${period.progressPercentage.toFixed(1)}%)`}
               </span>
             </div>
 
@@ -116,6 +136,19 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose 
                 <span className="text-[#94A3B8] block text-[11px]">Period Start Date:</span>
                 <span className="font-semibold text-slate-200">{period.startDateFormatted}</span>
               </div>
+              {isMilestoneReport && period.completedAtDateFormatted ? (
+                <div>
+                  <span className="text-[#94A3B8] block text-[11px]">Period Completed:</span>
+                  <span className="font-semibold text-emerald-400">{period.completedAtDateFormatted}</span>
+                </div>
+              ) : (
+                <div>
+                  <span className="text-[#94A3B8] block text-[11px]">Remaining in Block:</span>
+                  <span className="font-semibold text-slate-200 font-mono">
+                    {period.remainingFormatted}
+                  </span>
+                </div>
+              )}
               <div>
                 <span className="text-[#94A3B8] block text-[11px]">Completed in Block:</span>
                 <span className="font-bold text-emerald-400 font-mono">
@@ -123,14 +156,14 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({ isOpen, onClose 
                 </span>
               </div>
               <div>
-                <span className="text-[#94A3B8] block text-[11px]">Remaining in Block:</span>
-                <span className="font-semibold text-slate-200 font-mono">
-                  {period.remainingFormatted}
+                <span className="text-[#94A3B8] block text-[11px]">
+                  {isMilestoneReport ? 'Carryover to Next Cycle:' : 'Contributing Videos:'}
                 </span>
-              </div>
-              <div>
-                <span className="text-[#94A3B8] block text-[11px]">Contributing Videos:</span>
-                <span className="font-semibold text-slate-200">{period.contributions.length} videos</span>
+                <span className="font-semibold text-slate-200 font-mono">
+                  {isMilestoneReport
+                    ? `${period.carryoverToNextCycleFormatted} (${period.contributions.length} videos)`
+                    : `${period.contributions.length} videos`}
+                </span>
               </div>
             </div>
           </div>

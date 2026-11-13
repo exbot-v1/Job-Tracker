@@ -150,9 +150,9 @@ export const SettingsView: React.FC = () => {
     });
   };
 
-  const handleImportSubmit = () => {
+  const handleImportSubmit = async () => {
     if (!importJsonText.trim()) return;
-    const success = importDataJson(importJsonText);
+    const success = await importDataJson(importJsonText);
     if (success) {
       setImportJsonText('');
       setShowImportBox(false);
