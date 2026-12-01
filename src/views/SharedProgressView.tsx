@@ -23,21 +23,6 @@ import { Contract, Video, PaymentRecord, ShareLink, EditingCycle, CycleVideoCont
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { DEFAULT_CONTRACT } from '../lib/sampleData';
 
-function formatOrdinal(n: number): string {
-  const mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
-  switch (n % 10) {
-    case 1:
-      return `${n}st`;
-    case 2:
-      return `${n}nd`;
-    case 3:
-      return `${n}rd`;
-    default:
-      return `${n}th`;
-  }
-}
-
 function formatReadableDate(dateStr?: string | null): string {
   if (!dateStr) return '';
   try {
@@ -57,19 +42,17 @@ function formatReadableDate(dateStr?: string | null): string {
 interface VideoContributionRowProps {
   contribution: CycleVideoContribution;
   cycleNumber: number;
-  targetMinutes: number;
 }
 
 const VideoContributionRow: React.FC<VideoContributionRowProps> = ({
   contribution: c,
   cycleNumber,
-  targetMinutes,
 }) => {
   const { metadata } = useYouTubeMetadata(c.youtubeUrl);
   const displayTitle = c.youtubeUrl && metadata?.title ? metadata.title : c.videoTitle;
 
-  const prevLabel = `${formatOrdinal(Math.max(1, cycleNumber - 1))} ${targetMinutes} min`;
-  const nextLabel = `${formatOrdinal(cycleNumber + 1)} ${targetMinutes} min`;
+  const prevLabel = `Target ${Math.max(1, cycleNumber - 1)}`;
+  const nextLabel = `Target ${cycleNumber + 1}`;
   const formattedDate = formatReadableDate(c.completionDate);
 
   return (
@@ -156,7 +139,7 @@ const RangeAccordion: React.FC<RangeAccordionProps> = ({
   isExpanded,
   onToggle,
 }) => {
-  const sectionLabel = `${formatOrdinal(cycle.cycleNumber)} ${cycle.targetMinutes} min`;
+  const sectionLabel = `Target ${cycle.cycleNumber}`;
   const targetDigital = formatSecondsDigital(cycle.targetSeconds, true);
   const videoCount = cycle.contributions.length;
 
@@ -210,7 +193,7 @@ const RangeAccordion: React.FC<RangeAccordionProps> = ({
             )}
 
             <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
-              <span className="font-mono tabular-nums text-sm sm:text-[15px] font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              <span className="tabular-nums text-sm sm:text-[15px] font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 {sectionLabel}
               </span>
               <span className="text-xs text-slate-400 dark:text-[#64748B]" aria-hidden="true">
@@ -307,7 +290,6 @@ const RangeAccordion: React.FC<RangeAccordionProps> = ({
                   key={`${cycle.cycleNumber}-${contribution.videoId}-${idx}`}
                   contribution={contribution}
                   cycleNumber={cycle.cycleNumber}
-                  targetMinutes={cycle.targetMinutes}
                 />
               ))}
             </div>
